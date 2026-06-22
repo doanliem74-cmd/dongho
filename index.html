@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Đồng Hồ LED Tương Tác Chuột Toàn Diện</title>
+    <link href="https://fonts.cdnfonts.com/css/seven-segment" rel="stylesheet">
+    
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+
+        body {
+            background-color: #000000; /* Nền đen tuyệt đối */
+            color: #ffffff; /* Màu LED trắng sáng rực */
+            font-family: 'Seven Segment', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+            position: relative;
+            cursor: pointer; /* Đổi con trỏ hiển thị dạng click cho trực quan */
+        }
+
+        .led-container {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /* Font size cực đại 38vw */
+        .led-display {
+            font-size: 38vw; 
+            line-height: 0.85; 
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            text-shadow: 0 0 25px rgba(255, 255, 255, 0.4);
+            white-space: nowrap;
+        }
+
+        /* Dấu hai chấm tròn nguyên bản căn giữa */
+        .colon {
+            margin: 0 0.2vw;
+            position: relative;
+            top: -1.8vw; 
+            transition: opacity 0.15s;
+        }
+        
+        .colon.blink {
+            opacity: 0; 
+        }
+
+        /* KHUNG PHÍM TẮT ĐẶT NGANG SÁT ĐÁY (Đã cập nhật tính năng chuột) */
+        .shortcut-box {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(15, 15, 15, 0.95);
+            border: 2px solid #222;
+            padding: 10px 25px;
+            border-radius: 30px;
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: 0.82rem;
+            color: #666;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.9);
+            pointer-events: none;
+            opacity: 0; /* Hiện lên khi rê chuột sát đáy */
+            transition: opacity 0.3s ease, border-color 0.3s ease;
+            white-space: nowrap;
+            z-index: 100;
+        }
+
+        body:hover .shortcut-box {
+            opacity: 1;
+            border-color: #444;
+        }
+
+        .shortcut-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .key {
+            background: #222;
+            color: #fff;
+            padding: 3px 10px;
+            border-radius: 12px;
+            border: 1px solid #444;
+            font-weight: bold;
+            font-size: 0.78rem;
+        }
+
+        /* Cảnh báo chớp đỏ khi hết giờ */
+        .alarm-active {
+            animation: flashRed 0.5s infinite alternate;
+        }
+        @keyframes flashRed {
+            from { background-color: #000000; color: #ffffff; }
+            to { background-color: #400000; color: #ffffff; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="led-container">
+        <div class="led-display">
+            <span id="minutes">05</span>
+            <span id="colon-sign" class="colon">:</span>
+            <span id="seconds">00</span>
+        </div>
+    </div>
+
+    <div class="shortcut-box">
+        <div style="color: #fff; font-weight: bold; border-right: 1px solid #333; padding-right: 15px;" id="mode-status">ĐẾM NGƯỢC</div>
+        <div class="shortcut-item"><span class="key">Click Trái</span> Toàn màn hình</div>
+        <div class="shortcut-item"><span class="key">Click Phải</span> Chạy / Dừng</div>
+        <div class="shortcut-item"><span class="key">Cuộn Chuột</span> Tăng / Giảm phút</div>
+        <div class="shortcut-item"><span class="key">M</span> Đổi chế độ</div>
+        <div class="shortcut-item"><span class="key">R</span> Đặt lại</div>
+    </div>
+
+    <script>
+        const minEl = document.getElementById('minutes');
+        const secEl = document.getElementById('seconds');
+        const colonEl = document.getElementById('colon-sign');
+        const modeStatusEl = document.getElementById('mode-status');
+
+        let mode = 'countdown'; 
+        let isRunning = false;
+        
+        let cdDefaultSeconds = 300; 
+        let cdTimeLeft = cdDefaultSeconds;
+        let countdownInterval;
+
+        let swStartTime = 0;
+        let swElapsedTime = 0;
+        let stopwatchInterval;
+
+        let audioCtx = null;
+        let alarmInterval;
+        let blinkInterval;
+
+        function format(num) {
+            return num.toString().padStart(2, '0');
+        }
+
+        function updateDisplay() {
+            if (mode === 'countdown') {
+                let m = Math.floor(cdTimeLeft / 60);
+                let s = cdTimeLeft % 60;
+                minEl.innerText = format(m);
+                secEl.innerText = format(s);
+            } else {
+                let totalSec = Math.floor(swElapsedTime / 1000);
+                let m = Math.floor(totalSec / 60);
+                let s = totalSec % 60;
+                minEl.innerText = format(m);
+                secEl.innerText = format(s);
+            }
+        }
+
+        function startBlinking() {
+            blinkInterval = setInterval(() => {
+                colonEl.classList.toggle('blink');
+            }, 500); 
+        }
+
+        function stopBlinking() {
+            clearInterval(blinkInterval);
+            colonEl.classList.remove('blink'); 
+        }
+
+        function startAlarm() {
+            document.body.classList.add('alarm-active');
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            alarmInterval = setInterval(() => {
+                let osc = audioCtx.createOscillator();
+                let gain = audioCtx.createGain();
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(950, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.2);
+            }, 400);
+        }
+
+        function stopAlarm() {
+            document.body.classList.remove('alarm-active');
+            clearInterval(alarmInterval);
+        }
+
+        function toggleStart() {
+            stopAlarm();
+            if (isRunning) {
+                isRunning = false;
+                clearInterval(countdownInterval);
+                clearInterval(stopwatchInterval);
+                stopBlinking();
+            } else {
+                isRunning = true;
+                startBlinking(); 
+                
+                if (mode === 'countdown') {
+                    if (cdTimeLeft <= 0) cdTimeLeft = cdDefaultSeconds;
+                    countdownInterval = setInterval(() => {
+                        if (cdTimeLeft > 0) {
+                            cdTimeLeft--;
+                            updateDisplay();
+                        } else {
+                            clearInterval(countdownInterval);
+                            isRunning = false;
+                            stopBlinking();
+                            startAlarm(); 
+                        }
+                    }, 1000);
+                } else {
+                    swStartTime = Date.now() - swElapsedTime;
+                    stopwatchInterval = setInterval(() => {
+                        swElapsedTime = Date.now() - swStartTime;
+                        updateDisplay();
+                    }, 200);
+                }
+            }
+        }
+
+        function resetTimer() {
+            isRunning = false;
+            stopAlarm();
+            stopBlinking();
+            clearInterval(countdownInterval);
+            clearInterval(stopwatchInterval);
+            
+            if (mode === 'countdown') {
+                cdTimeLeft = cdDefaultSeconds;
+            } else {
+                swElapsedTime = 0;
+            }
+            updateDisplay();
+        }
+
+        function switchMode() {
+            if (isRunning) return; 
+            stopAlarm();
+            if (mode === 'countdown') {
+                mode = 'stopwatch';
+                modeStatusEl.innerText = "BẤM GIỜ";
+                swElapsedTime = 0;
+            } else {
+                mode = 'countdown';
+                modeStatusEl.innerText = "ĐẾM NGƯỢC";
+                cdTimeLeft = cdDefaultSeconds;
+            }
+            updateDisplay();
+        }
+
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(err => {});
+            } else {
+                document.exitFullscreen();
+            }
+        }
+
+        // --- CẤU HÌNH ĐIỀU KHIỂN CHUỘT ---
+
+        // 1. Click Trái -> Toàn màn hình & Click Phải -> Chạy/Dừng
+        window.addEventListener('mousedown', (e) => {
+            if (e.button === 0) {
+                // Click chuột trái
+                toggleFullscreen();
+            } else if (e.button === 2) {
+                // Click chuột phải
+                toggleStart();
+            }
+        });
+
+        // Vô hiệu hóa menu ngữ cảnh mặc định của chuột phải để không hiện bảng chọn của trình duyệt
+        window.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+        });
+
+        // 2. Cuộn trỏ chuột (Lăn lên -> Tăng thời gian, Lăn xuống -> Giảm thời gian)
+        window.addEventListener('wheel', (e) => {
+            if (mode === 'countdown' && !isRunning) {
+                if (e.deltaY < 0) {
+                    // Lăn bánh xe lên trên (Tăng thêm 1 phút)
+                    cdDefaultSeconds += 60;
+                } else if (e.deltaY > 0 && cdDefaultSeconds > 60) {
+                    // Lăn bánh xe xuống dưới (Giảm đi 1 phút)
+                    cdDefaultSeconds -= 60;
+                }
+                cdTimeLeft = cdDefaultSeconds;
+                updateDisplay();
+            }
+        });
+
+        // --- BỘ ĐIỀU KHIỂN PHÍM TẮT DỰ PHÒNG ---
+        window.addEventListener('keydown', (e) => {
+            if(['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
+                e.preventDefault();
+            }
+            switch(e.code) {
+                case 'Space': toggleStart(); break;
+                case 'KeyR': resetTimer(); break;
+                case 'KeyM': switchMode(); break;
+            }
+        });
+
+        updateDisplay();
+    </script>
+</body>
+</html>
